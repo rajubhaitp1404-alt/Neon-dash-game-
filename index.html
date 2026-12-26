@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Neon Dash - Mini Arcade Game</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #0d0f1a;
+      color: #fff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #hud {
+      width: 360px;
+      max-width: 95vw;
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 4px;
+      font-size: 18px;
+      font-weight: bold;
+      color: #00f5d4;
+    }
+    canvas {
+      background: linear-gradient(180deg, #12162b 0%, #1d223f 100%);
+      border: 2px solid #00f5d4;
+      border-radius: 12px;
+      box-shadow: 0 0 25px rgba(0, 245, 212, 0.25);
+      touch-action: none;
+      max-width: 95vw;
+      max-height: 75vh;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(13, 15, 26, 0.85);
+      text-align: center;
+      padding: 20px;
+    }
+    #overlay h1 {
+      font-size: 36px;
+      color: #00f5d4;
+      margin-bottom: 10px;
+      text-shadow: 0 0 12px rgba(0, 245, 212, 0.7);
+    }
+    #overlay p {
+      font-size: 16px;
+      color: #d0d7f7;
+      margin-bottom: 22px;
+      max-width: 300px;
+    }
+    button {
+      background: #00f5d4;
+      color: #0d0f1a;
+      border: none;
+      padding: 12px 32px;
+      font-size: 18px;
+      font-weight: bold;
+      border-radius: 30px;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(0, 245, 212, 0.5);
+    }
+    button:active { transform: scale(0.96); }
+    .controls-hint {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #8f9ac7;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="hud">
+    <div>स्कोर: <span id="score">0</span></div>
+    <div>बेस्ट: <span id="best">0</span></div>
+  </div>
+
+  <canvas id="gameCanvas" width="360" height="560"></canvas>
+  <div class="controls-hint">खेलने के लिए: बाएँ/दाएँ एरो दबाएँ या स्क्रीन पर स्लाइड करें</div>
+
+  <div id="overlay">
+    <h1>NEON DASH</h1>
+    <p id="msg">लाल ब्लॉक्स से बचें और सुनहरे कॉइन्स इकट्ठा करके हाई-स्कोर बनाएं!</p>
+    <button id="startBtn">खेलना शुरू करें</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const overlay = document.getElementById('overlay');
+    const msgEl = document.getElementById('msg');
+    const startBtn = document.getElementById('startBtn');
+
+    let bestScore = localStorage.getItem('neonDashBest') || 0;
+    bestEl.textContent = bestScore;
+
+    let player, obstacles, coins, score, speed, frame, gameRunning, animationId;
+    const keys = { left: false, right: false };
+
+    function resetGame() {
+      player = { x: canvas.width / 2 - 20, y: canvas.height - 70, w: 40, h: 40, speed: 6 };
+      obstacles = [];
+      coins = [];
+      score = 0;
+      speed = 3.5;
+      frame = 0;
+      gameRunning = true;
+      scoreEl.textContent = score;
+      overlay.style.display = 'none';
+      loop();
+    }
+
+    // कीबोर्ड कंट्रोल
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+    });
+
+    // मोबाइल टच / ड्रैग कंट्रोल
+    function moveToPointer(clientX) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const x = (clientX - rect.left) * scaleX;
+      player.x = Math.max(0, Math.min(canvas.width - player.w, x - player.w / 2));
+    }
+    canvas.addEventListener('touchmove', (e) => {
+      if (!gameRunning) return;
+      e.preventDefault();
+      moveToPointer(e.touches[0].clientX);
+    }, { passive: false });
+    canvas.addEventListener('touchstart', (e) => {
+      if (!gameRunning) return;
+      moveToPointer(e.touches[0].clientX);
+    });
+
+    function isColliding(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function update() {
+      frame++;
+      if (keys.left) player.x -= player.speed;
+      if (keys.right) player.x += player.speed;
+      player.x = Math.max(0, Math.min(canvas.width - player.w, player.x));
+
+      // दुश्मन ब्लॉक्स बनाना
+      if (frame % 35 === 0) {
+        const w = 40 + Math.random() * 55;
+        obstacles.push({ x: Math.random() * (canvas.width - w), y: -30, w, h: 24 });
+      }
+      // कॉइन्स बनाना
+      if (frame % 55 === 0) {
+        coins.push({ x: 15 + Math.random() * (canvas.width - 30), y: -20, w: 20, h: 20 });
+      }
+
+      // स्पीड धीरे-धीरे बढ़ाना
+      if (frame % 300 === 0) speed += 0.4;
+
+      // ब्लॉक्स अपडेट और टक्कर चेक
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const o = obstacles[i];
+        o.y += speed;
+        if (isColliding(player, o)) {
+          endGame();
+          return;
+        }
+        if (o.y > canvas.height) {
+          obstacles.splice(i, 1);
+          score++;
+          scoreEl.textContent = score;
+        }
+      }
+
+      // कॉइन्स अपडेट और कलेक्शन
+      for (let i = coins.length - 1; i >= 0; i--) {
+        const c = coins[i];
+        c.y += speed * 0.9;
+        if (isColliding(player, c)) {
+          coins.splice(i, 1);
+          score += 5;
+          scoreEl.textContent = score;
+        } else if (c.y > canvas.height) {
+          coins.splice(i, 1);
+        }
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // प्लेयर
+      ctx.fillStyle = '#00f5d4';
+      ctx.shadowBlur = 14;
+      ctx.shadowColor = '#00f5d4';
+      ctx.fillRect(player.x, player.y, player.w, player.h);
+
+      // लाल बाधाएँ
+      ctx.fillStyle = '#ff4d6d';
+      ctx.shadowColor = '#ff4d6d';
+      obstacles.forEach(o => ctx.fillRect(o.x, o.y, o.w, o.h));
+
+      // सुनहरे कॉइन्स
+      ctx.fillStyle = '#ffd166';
+      ctx.shadowColor = '#ffd166';
+      coins.forEach(c => {
+        ctx.beginPath();
+        ctx.arc(c.x + c.w / 2, c.y + c.h / 2, c.w / 2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      ctx.shadowBlur = 0;
+    }
+
+    function endGame() {
+      gameRunning = false;
+      cancelAnimationFrame(animationId);
+      if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem('neonDashBest', bestScore);
+        bestEl.textContent = bestScore;
+      }
+      msgEl.innerHTML = `गेम ओवर! आपका स्कोर: <b>${score}</b>`;
+      startBtn.textContent = 'फिर से खेलें';
+      overlay.style.display = 'flex';
+    }
+
+    function loop() {
+      if (!gameRunning) return;
+      update();
+      draw();
+      animationId = requestAnimationFrame(loop);
+    }
+
+    startBtn.addEventListener('click', resetGame);
+  </script>
+</body>
+</html>
